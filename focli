@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI for Focus To-Do (Ficus / PomodoroToDo) via direct SQLite access."""
+"""CLI for Focus To-Do (focli) via direct SQLite access."""
 
 import argparse
 import datetime
@@ -191,7 +191,7 @@ def _fmt_time(seconds: float) -> str:
 
 
 def main():
-    p = argparse.ArgumentParser(description="Ficus / Focus To-Do CLI")
+    p = argparse.ArgumentParser(description="focli — Focus To-Do CLI")
     sub = p.add_subparsers(dest="cmd")
 
     sub.add_parser("projects", help="List projects")

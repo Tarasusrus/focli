@@ -1,4 +1,4 @@
-# ficus-cli
+# focli
 
 CLI-коннектор для [Focus To-Do](https://www.focustodo.cn/) (PomodoroToDo) на macOS.
 
@@ -16,7 +16,7 @@ Focus To-Do хранит все данные локально в SQLite-базе
 ~/Library/Group Containers/group.SuperElement.PomodoroTimer.SharedData/Pomodoro4.sqlite
 ```
 
-`ficus` читает и пишет в эту базу напрямую. Официального API и поддержки AppleScript у приложения нет — это единственный способ автоматизировать его.
+`focli` читает и пишет в эту базу напрямую. Официального API и поддержки AppleScript у приложения нет — это единственный способ автоматизировать его.
 
 ---
 
@@ -30,8 +30,8 @@ Focus To-Do хранит все данные локально в SQLite-базе
 ## Установка
 
 ```bash
-curl -o ~/.local/bin/ficus https://raw.githubusercontent.com/Tarasusrus/ficus-cli/main/ficus
-chmod +x ~/.local/bin/ficus
+curl -o ~/.local/bin/focli https://raw.githubusercontent.com/Tarasusrus/focli/main/focli
+chmod +x ~/.local/bin/focli
 ```
 
 Убедись, что `~/.local/bin` есть в `PATH`. Добавь в `~/.zshrc` если нужно:
@@ -44,7 +44,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ## Команды
 
-### `ficus projects`
+### `focli projects`
 
 Список всех проектов с внутренними ID и цветами.
 
@@ -60,7 +60,7 @@ ID     COLOR    NAME
 
 ---
 
-### `ficus list [--project НАЗВАНИЕ]`
+### `focli list [--project НАЗВАНИЕ]`
 
 Список всех активных (незавершённых) задач.
 
@@ -84,35 +84,35 @@ ID     PRI  EST   DONE🍅    DEADLINE     PROJECT         TASK
 Фильтр по проекту:
 
 ```bash
-ficus list --project Работа
-ficus list -p Работа
+focli list --project Работа
+focli list -p Работа
 ```
 
 ---
 
-### `ficus add НАЗВАНИЕ [--project НАЗВАНИЕ] [--pomodoros N] [--priority N]`
+### `focli add НАЗВАНИЕ [--project НАЗВАНИЕ] [--pomodoros N] [--priority N]`
 
 Добавить задачу. Появляется вверху списка в приложении.
 
 ```bash
-ficus add "Починить баг в авторизации"
-ficus add "Починить баг в авторизации" --project Работа --pomodoros 3
-ficus add "Починить баг в авторизации" -p Работа -n 3 --priority 2
+focli add "Починить баг в авторизации"
+focli add "Починить баг в авторизации" --project Работа --pomodoros 3
+focli add "Починить баг в авторизации" -p Работа -n 3 --priority 2
 ```
 
 ---
 
-### `ficus done ID`
+### `focli done ID`
 
 Закрыть задачу по её ID.
 
 ```bash
-ficus done 305
+focli done 305
 ```
 
 ---
 
-### `ficus stats`
+### `focli stats`
 
 Статистика времени по проектам. Считается из реальных записей Pomodoro-сессий, а не из кешированных колонок.
 
@@ -128,17 +128,17 @@ TOTAL                0h 30m       87h 04m      214
 
 ## Использование как инструмент агента
 
-`ficus` — обычный CLI, его может вызывать любой агент (Claude Code, shell-скрипты, CI):
+`focli` — обычный CLI, его может вызывать любой агент (Claude Code, shell-скрипты, CI):
 
 ```bash
 # Список задач в проекте
-ficus list --project Работа
+focli list --project Работа
 
 # Добавить задачу после merge PR
-ficus add "Написать release notes v2.1" --project Работа --pomodoros 1
+focli add "Написать release notes v2.1" --project Работа --pomodoros 1
 
 # Проверить сколько сфокусировался сегодня
-ficus stats
+focli stats
 ```
 
 ---
