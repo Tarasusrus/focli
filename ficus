@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""CLI for Focus To-Do (Ficus / PomodoroToDo) via direct SQLite access."""
+
+import argparse
+import datetime
+import os
+import sqlite3
+import sys
+import uuid
+
+DB_PATH = os.path.expanduser(
+    "~/Library/Group Containers/group.SuperElement.PomodoroTimer.SharedData/Pomodoro4.sqlite"
+)
+
+# CoreData epoch: seconds since 2001-01-01
+CD_EPOCH = datetime.datetime(2001, 1, 1, tzinfo=datetime.timezone.utc)
+ENT_TASK = 9
+ENT_PROJECT = 6
+
+
+def cd_now() -> float:
+    return (datetime.datetime.now(datetime.timezone.utc) - CD_EPOCH).total_seconds()
+
+
+def cd_to_dt(ts) -> str:
+    if ts is None:
+        return ""
+    try:
+        return (CD_EPOCH + datetime.timedelta(seconds=float(ts))).strftime("%Y-%m-%d")
+    except Exception:
+        return str(ts)
+
+
+def connect() -> sqlite3.Connection:
+    if not os.path.exists(DB_PATH):
+        sys.exit(f"DB not found: {DB_PATH}")
+    return sqlite3.connect(DB_PATH)
+
+
+def cmd_projects(args):
+    with connect() as con:
+        rows = con.execute(
+            "SELECT Z_PK, ZNAME2, ZCOLOR FROM ZBASE4 WHERE Z_ENT=? ORDER BY Z_PK",
+            (ENT_PROJECT,),
+        ).fetchall()
+    print(f"{'ID':<6} {'COLOR':<8} NAME")
+    print("-" * 40)
+    for pk, name, color in rows:
+        print(f"{pk:<6} #{color or '------':<7} {name or '(unnamed)'}")
+
+
+def cmd_list(args):
+    with connect() as con:
+        q = """
+            SELECT t.Z_PK, t.ZNAME4, t.ZPRIORITY, t.ZESTIMATEDPOMONUM1,
+                   t.ZPOMODOROTIME, t.ZDEADLINE, p.ZNAME2
+            FROM ZBASE4 t
+            LEFT JOIN ZBASE4 p ON p.Z_PK = t.ZPROJECT AND p.Z_ENT = ?
+            WHERE t.Z_ENT = ? AND t.ZISFINISHED1 = 0
+        """
+        params = [ENT_PROJECT, ENT_TASK]
+        if args.project:
+            q += " AND LOWER(p.ZNAME2) = LOWER(?)"
+            params.append(args.project)
+        q += " ORDER BY t.ZORDER2"
+        rows = con.execute(q, params).fetchall()
+
+    print(f"{'ID':<6} {'PRI':<4} {'EST':<5} {'DONE🍅':<8} {'DEADLINE':<12} {'PROJECT':<15} TASK")
+    print("-" * 90)
+    for pk, name, pri, est, pomo_time, deadline, proj in rows:
+        done_pomo = int((pomo_time or 0) / 1500)
+        print(
+            f"{pk:<6} {pri or 0:<4} {est or 0:<5} {done_pomo:<8} "
+            f"{cd_to_dt(deadline):<12} {(proj or ''):<15} {name or ''}"
+        )
+
+
+def cmd_done(args):
+    with connect() as con:
+        row = con.execute(
+            "SELECT ZNAME4, ZISFINISHED1 FROM ZBASE4 WHERE Z_PK=? AND Z_ENT=?",
+            (args.id, ENT_TASK),
+        ).fetchone()
+        if not row:
+            sys.exit(f"Task {args.id} not found")
+        if row[1]:
+            print(f"Already finished: {row[0]}")
+            return
+        con.execute(
+            "UPDATE ZBASE4 SET ZISFINISHED1=1, ZFINISHEDDATE1=? WHERE Z_PK=?",
+            (cd_now(), args.id),
+        )
+        con.commit()
+    print(f"Done: {row[0]}")
+
+
+def cmd_add(args):
+    with connect() as con:
+        # Resolve project
+        project_pk = None
+        if args.project:
+            row = con.execute(
+                "SELECT Z_PK FROM ZBASE4 WHERE Z_ENT=? AND LOWER(ZNAME2)=LOWER(?)",
+                (ENT_PROJECT, args.project),
+            ).fetchone()
+            if not row:
+                sys.exit(f"Project not found: {args.project}. Run 'ficus projects' to list.")
+            project_pk = row[0]
+
+        # New PK = current max + 1
+        max_pk = con.execute("SELECT MAX(Z_PK) FROM ZBASE4").fetchone()[0] or 0
+        new_pk = max_pk + 1
+
+        # Order: prepend to active list (min order - 10000)
+        min_order = con.execute(
+            "SELECT MIN(ZORDER2) FROM ZBASE4 WHERE Z_ENT=? AND ZISFINISHED1=0", (ENT_TASK,)
+        ).fetchone()[0]
+        new_order = (min_order or 0.0) - 10000.0
+
+        now = cd_now()
+        new_id = str(uuid.uuid4()).upper()
+
+        con.execute(
+            """
+            INSERT INTO ZBASE4 (
+                Z_PK, Z_ENT, Z_OPT,
+                ZNAME4, ZPROJECT, ZISFINISHED1,
+                ZPRIORITY, ZESTIMATEDPOMONUM1,
+                ZORDER2, ZCREATIONDATE, ZUPDATEDATE, ZID
+            ) VALUES (?, ?, 1, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_pk, ENT_TASK,
+                args.name, project_pk,
+                args.priority, args.pomodoros,
+                new_order, now, now, new_id,
+            ),
+        )
+        # Update Base4 sequence counter
+        con.execute(
+            "UPDATE Z_PRIMARYKEY SET Z_MAX=? WHERE Z_NAME='Base4'", (new_pk,)
+        )
+        con.commit()
+
+    proj_label = f" [{args.project}]" if args.project else ""
+    print(f"Added (id={new_pk}){proj_label}: {args.name}")
+
+
+def cmd_stats(args):
+    today_start = datetime.datetime.now(datetime.timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    today_cd = (today_start - CD_EPOCH).total_seconds()
+
+    with connect() as con:
+        rows = con.execute(
+            """
+            SELECT p.ZNAME2,
+                   COUNT(pom.Z_PK) as pomos,
+                   SUM(pom.ZINTERVAL) as total_sec,
+                   SUM(CASE WHEN pom.ZENDDATE >= ? THEN pom.ZINTERVAL ELSE 0 END) as today_sec
+            FROM ZBASE4 pom
+            JOIN ZBASE4 t ON t.Z_PK = pom.ZTASK AND t.Z_ENT = ?
+            LEFT JOIN ZBASE4 p ON p.Z_PK = t.ZPROJECT AND p.Z_ENT = ?
+            WHERE pom.Z_ENT = 5 AND pom.ZSTATE1 = -1
+            GROUP BY t.ZPROJECT
+            ORDER BY total_sec DESC
+            """,
+            (today_cd, ENT_TASK, ENT_PROJECT),
+        ).fetchall()
+
+    total_all_sec = sum((r[2] or 0) for r in rows)
+    today_all_sec = sum((r[3] or 0) for r in rows)
+    total_all_pomos = sum((r[1] or 0) for r in rows)
+
+    print(f"{'PROJECT':<20} {'TODAY':<12} {'TOTAL':<12} POMOS")
+    print("-" * 60)
+    for proj, pomos, total, today in rows:
+        print(
+            f"{(proj or '(no project)'):<20} {_fmt_time(today or 0):<12} "
+            f"{_fmt_time(total or 0):<12} {pomos}"
+        )
+    print("-" * 60)
+    print(f"{'TOTAL':<20} {_fmt_time(today_all_sec):<12} {_fmt_time(total_all_sec):<12} {total_all_pomos}")
+
+
+def _fmt_time(seconds: float) -> str:
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    return f"{h}h {m:02d}m"
+
+
+def main():
+    p = argparse.ArgumentParser(description="Ficus / Focus To-Do CLI")
+    sub = p.add_subparsers(dest="cmd")
+
+    sub.add_parser("projects", help="List projects")
+
+    ls = sub.add_parser("list", help="List active tasks")
+    ls.add_argument("--project", "-p", help="Filter by project name")
+
+    add = sub.add_parser("add", help="Add task")
+    add.add_argument("name", help="Task name")
+    add.add_argument("--project", "-p", help="Project name")
+    add.add_argument("--pomodoros", "-n", type=int, default=0, help="Estimated pomodoros")
+    add.add_argument("--priority", type=int, default=0, help="Priority (0=none, higher=more)")
+
+    done = sub.add_parser("done", help="Mark task as done")
+    done.add_argument("id", type=int, help="Task ID")
+
+    sub.add_parser("stats", help="Pomodoro time stats by project")
+
+    args = p.parse_args()
+    dispatch = {
+        "projects": cmd_projects,
+        "list": cmd_list,
+        "add": cmd_add,
+        "done": cmd_done,
+        "stats": cmd_stats,
+    }
+    fn = dispatch.get(args.cmd)
+    if not fn:
+        p.print_help()
+        sys.exit(1)
+    fn(args)
+
+
+if __name__ == "__main__":
+    main()
